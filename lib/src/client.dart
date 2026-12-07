@@ -29,6 +29,13 @@ class VectorSignalConfig {
   final bool enabled;
   final String? appVersion;
   final String platform;
+
+  /// Phone name, e.g. "Samsung SM-A155F". [VectorSignal.init] fills it in
+  /// shortly after start-up with [VectorSignalClient.setDevice].
+  final String? deviceModel;
+
+  /// Operating system, e.g. "Android 14 (API 34)". Filled in like [deviceModel].
+  final String? osVersion;
   final Duration flushInterval;
   final int flushAt;
   final int maxQueueSize;
@@ -40,6 +47,8 @@ class VectorSignalConfig {
     this.enabled = true,
     this.appVersion,
     this.platform = 'unknown',
+    this.deviceModel,
+    this.osVersion,
     this.flushInterval = const Duration(seconds: 30),
     this.flushAt = 20,
     this.maxQueueSize = 1000,
@@ -86,6 +95,8 @@ class VectorSignalClient {
   int _failures = 0;
   DateTime? _nextAttemptAt;
   String? _currentScreen;
+  late String? _deviceModel = config.deviceModel;
+  late String? _osVersion = config.osVersion;
 
   /// Called after each recorded event (on the device only; e.g. session
   /// replay watches for struggles). Errors in it are ignored.
@@ -151,6 +162,17 @@ class VectorSignalClient {
     return inSample;
   }
 
+  /// Sets the phone name and OS version sent with every later event.
+  /// Empty values are ignored, so a failed lookup never erases a known one.
+  void setDevice(String? deviceModel, String? osVersion) {
+    if (deviceModel != null && deviceModel.isNotEmpty) {
+      _deviceModel = deviceModel;
+    }
+    if (osVersion != null && osVersion.isNotEmpty) {
+      _osVersion = osVersion;
+    }
+  }
+
   Future<void> identify(String distinctId) async {
     final id = distinctId.trim();
     if (id.isEmpty || id.length > 200 || id == _distinctId) return;
@@ -208,6 +230,8 @@ class VectorSignalClient {
         'screen': screen ?? _currentScreen,
         if (config.appVersion != null) 'appVersion': config.appVersion,
         'platform': config.platform,
+        if (_deviceModel != null) 'deviceModel': _deviceModel,
+        if (_osVersion != null) 'osVersion': _osVersion,
         if (sanitized.clean.isNotEmpty) 'properties': sanitized.clean,
       });
       _trimQueue();

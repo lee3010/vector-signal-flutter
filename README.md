@@ -14,7 +14,7 @@ dependencies:
   vector_signal_flutter:
     git:
       url: https://github.com/lee3010/vector-signal-flutter.git
-      ref: v0.4.0
+      ref: v0.6.0
 ```
 
 Flutter 3.13 or newer. Android adds a small native part (API capture for OkHttp, fast
@@ -94,7 +94,9 @@ VectorSignal.track('checkout_success', {'source': 'cart'});
 
 ## Errors
 
-Uncaught Flutter and platform errors are recorded as `$error` (type plus a short message).
+Uncaught Flutter and platform errors are recorded as `$error`: the type, a short message and the top
+of the stack trace (code locations only, e.g. `Wallet.load (package:app/wallet.dart:42)`). The dashboard
+groups them into issues on the Errors page.
 Handlers installed before `init`, such as Crashlytics, keep working. Turn off with
 `captureErrors: false`.
 
@@ -137,6 +139,10 @@ To set the percentages in code instead of the dashboard, pass `remoteSettings: f
 - Events are queued, saved to a private file and sent in batches: every 30 s, at 20 events,
   or when the app goes to the background. Network errors back off up to 5 minutes.
 - At most 1,000 queued events; the oldest are dropped first.
+- Every event carries the app version, the phone model (e.g. `Samsung SM-A155F`) and the
+  Android version (e.g. `Android 14 (API 34)`), so the dashboard can filter by them. The
+  server adds the country from the request's IP address and keeps only the 2-letter code,
+  never the IP itself.
 
 ## Privacy
 

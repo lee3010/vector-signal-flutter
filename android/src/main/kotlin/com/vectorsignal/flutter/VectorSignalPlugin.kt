@@ -1,5 +1,6 @@
 package com.vectorsignal.flutter
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -31,6 +32,8 @@ class VectorSignalPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 result.success(null)
             }
             // Session replay: compress a masked frame off the main thread.
+            // Phone name and Android version, sent with every event for segments.
+            "deviceInfo" -> result.success(deviceInfo())
             "encodeWebp" -> {
                 val rgba = call.argument<ByteArray>("rgba")
                 val width = call.argument<Int>("width") ?: 0
@@ -51,6 +54,15 @@ class VectorSignalPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             }
             else -> result.notImplemented()
         }
+    }
+
+    private fun deviceInfo(): Map<String, String> = try {
+        val manufacturer = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }
+        val model = Build.MODEL.orEmpty()
+        val name = if (manufacturer.isEmpty() || model.startsWith(manufacturer, ignoreCase = true)) model else "$manufacturer $model"
+        mapOf("deviceModel" to name.trim(), "osVersion" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+    } catch (e: Throwable) {
+        emptyMap()
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {

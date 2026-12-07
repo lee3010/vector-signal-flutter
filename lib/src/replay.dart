@@ -12,8 +12,9 @@ import 'package:flutter/widgets.dart';
 
 import 'client.dart';
 
-/// Session replay settings. Replay is off unless a [ReplayConfig] is passed to
-/// `VectorSignal.init(replay: ...)`.
+/// Session replay masking and capture timing. Whether replay runs, and for
+/// what share of sessions, is set on the dashboard (Project settings, Session
+/// replay); the rates here are used only with `remoteSettings: false`.
 ///
 /// Privacy first: masking happens on the device, before anything is sent.
 /// By default every piece of text, every text field and every custom-painted

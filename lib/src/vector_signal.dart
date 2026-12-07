@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'client.dart';
+import 'device_info.dart';
 import 'error_capture.dart';
 import 'http_capture.dart';
 import 'remote_settings.dart';
@@ -100,14 +101,24 @@ class VectorSignal {
       await client.start();
       _client = client;
 
+      // Not awaited: start-up must not wait on the native side. Events sent
+      // before it answers simply have no phone name; the server takes the
+      // last known value for the session.
+      unawaited(DeviceInfo.read().then(
+          (device) => client.setDevice(device.deviceModel, device.osVersion)));
+
       _lifecycle = _LifecycleObserver(client);
       WidgetsBinding.instance.addObserver(_lifecycle!);
 
       if (captureErrors) {
         _errorCapture = ErrorCapture(
-          (type, message) => client.enqueue(
+          (type, message, stack) => client.enqueue(
             VectorSignalEvents.error,
-            properties: {'type': type, 'message': message},
+            properties: {
+              'type': type,
+              'message': message,
+              if (stack != null) 'stack': stack,
+            },
           ),
         )..install();
       }

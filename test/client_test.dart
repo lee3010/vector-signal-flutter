@@ -34,6 +34,8 @@ void main() {
           sampleRate: sampleRate,
           appVersion: '1.0.0',
           platform: 'android',
+          deviceModel: 'Samsung SM-A155F',
+          osVersion: 'Android 14 (API 34)',
         ),
         transport: transport,
         storage: storage,
@@ -61,8 +63,31 @@ void main() {
     expect(e['screen'], '/home');
     expect(e['appVersion'], '1.0.0');
     expect(e['platform'], 'android');
+    expect(e['deviceModel'], 'Samsung SM-A155F');
+    expect(e['osVersion'], 'Android 14 (API 34)');
     expect(e['timestamp'], '2026-11-24T08:00:00.000Z');
     expect(e['properties'], {'source': 'fab'});
+  });
+
+  test('device details set after start-up apply to later events', () async {
+    final client = VectorSignalClient(
+      config: const VectorSignalConfig(platform: 'android'),
+      transport: transport,
+      storage: storage,
+      clock: () => now,
+      startTimer: false,
+    );
+    await client.start();
+    client.enqueue('before');
+    client.setDevice('Xiaomi 2201117TG', 'Android 13 (API 33)');
+    client.setDevice(null, '');
+    client.enqueue('after');
+
+    final events = client.pendingEvents;
+    expect(events.first.containsKey('deviceModel'), isFalse);
+    expect(events.first.containsKey('osVersion'), isFalse);
+    expect(events.last['deviceModel'], 'Xiaomi 2201117TG');
+    expect(events.last['osVersion'], 'Android 13 (API 33)');
   });
 
   test('queue cap drops the oldest events', () async {

@@ -51,7 +51,7 @@ void main() {
 
       final recorded = <String>[];
       final capture =
-          ErrorCapture((type, message) => recorded.add('$type: $message'))
+          ErrorCapture((type, message, _) => recorded.add('$type: $message'))
             ..install();
 
       FlutterError.onError!(FlutterErrorDetails(exception: StateError('boom')));
@@ -68,6 +68,33 @@ void main() {
       FlutterError
           .onError!(FlutterErrorDetails(exception: StateError('after')));
       expect(recorded, hasLength(2));
+    });
+  });
+
+  group('ErrorCapture.topFrames', () {
+    test('keeps app frames without column numbers and skips SDK frames', () {
+      final stack = StackTrace.fromString([
+        '#0      Wallet.load (package:agent_app/wallet.dart:42:7)',
+        '#1      _rootRunUnary (dart:async/zone.dart:1407:47)',
+        '<asynchronous suspension>',
+        '#2      State.setState (package:flutter/src/widgets/framework.dart:1203:30)',
+        '#3      HomeScreen.refresh (package:agent_app/home.dart:88:5)',
+      ].join('\n'));
+
+      expect(
+        ErrorCapture.topFrames(stack),
+        'Wallet.load (package:agent_app/wallet.dart:42)\n'
+        'HomeScreen.refresh (package:agent_app/home.dart:88)',
+      );
+    });
+
+    test('returns null when nothing is left', () {
+      expect(ErrorCapture.topFrames(null), isNull);
+      expect(ErrorCapture.topFrames(StackTrace.empty), isNull);
+      expect(
+          ErrorCapture.topFrames(StackTrace.fromString(
+              '#0      _rootRun (dart:async/zone.dart:1399:13)')),
+          isNull);
     });
   });
 
