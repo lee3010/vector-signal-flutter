@@ -5,6 +5,7 @@ export 'src/client.dart'
 export 'src/api_names.dart';
 export 'src/error_capture.dart' show ErrorCapture;
 export 'src/http_capture.dart' show VectorSignalDioInterceptor;
+export 'src/masking.dart';
 export 'src/observer.dart';
 export 'src/property_guard.dart';
 export 'src/remote_settings.dart';

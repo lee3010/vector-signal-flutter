@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import 'masking.dart';
 import 'storage.dart';
 
 /// Session replay settings of the project, set on the Vector Signal
@@ -17,10 +18,15 @@ class ReplaySettings {
   /// sent only when a struggle happens, 0..1.
   final double onStruggleSampleRate;
 
+  /// How much the device hides in each frame. Servers before masking levels
+  /// existed send nothing, which means [ReplayMasking.strict].
+  final ReplayMasking masking;
+
   const ReplaySettings({
     required this.enabled,
     required this.sampleRate,
     required this.onStruggleSampleRate,
+    this.masking = ReplayMasking.strict,
   });
 
   /// Replay off: the default until the app has loaded the project's settings.
@@ -34,12 +40,15 @@ class ReplaySettings {
         enabled: json['enabled'] == true,
         sampleRate: _rate(json['sampleRate']),
         onStruggleSampleRate: _rate(json['onStruggleSampleRate']),
+        masking:
+            ReplayMasking.tryParse(json['masking']) ?? ReplayMasking.strict,
       );
 
   Map<String, dynamic> toJson() => {
         'enabled': enabled,
         'sampleRate': sampleRate,
         'onStruggleSampleRate': onStruggleSampleRate,
+        'masking': masking.name,
       };
 
   static double _rate(Object? value) =>

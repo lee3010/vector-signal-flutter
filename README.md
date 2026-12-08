@@ -14,7 +14,7 @@ dependencies:
   vector_signal_flutter:
     git:
       url: https://github.com/lee3010/vector-signal-flutter.git
-      ref: v0.6.0
+      ref: v0.7.0
 ```
 
 Flutter 3.13 or newer. Android adds a small native part (API capture for OkHttp, fast
@@ -106,7 +106,7 @@ Turn it on in the dashboard: **Project settings, Session replay**. No app change
 release is needed: the SDK reads the project's settings at start-up (and again when the app
 comes back after 30 minutes), keeps them on the device for offline starts, and replay stays
 off until they were loaded once. Turned off in the dashboard, recording stops right away;
-new percentages apply from the next app start.
+new percentages apply from the next app start and a new masking level from the next frame.
 
 Two kinds of recording, decided once per session:
 
@@ -125,9 +125,26 @@ await VectorSignal.init(..., replay: const ReplayConfig(maskImages: true));
 To set the percentages in code instead of the dashboard, pass `remoteSettings: false` and
 `ReplayConfig(sampleRate: 0.1, onStruggleSampleRate: 1)`.
 
-- **Masked on the device, before upload:** all text, text fields and custom-painted areas
-  (charts) are covered. Icons stay visible. Wrap anything else sensitive in `VSMask`; wrap
-  safe labels in `VSUnmask`.
+- **Masked on the device, before upload.** The level is set on the dashboard
+  (Project settings, Session replay, Masking); Strict until the settings are loaded:
+
+  | | Strict (default) | Balanced | Relaxed |
+  |---|---|---|---|
+  | Text fields, passwords, `VSMask` | hidden | hidden | hidden |
+  | Text with a digit (any script: amounts, balances, account numbers, dates) | hidden | hidden | shown |
+  | Other text (labels, buttons, names) | hidden | shown | shown |
+  | Charts (custom-painted areas) | hidden | hidden | shown |
+  | Inside `VSUnmask` | shown | shown | shown |
+
+  Icons stay visible. Wrap anything else sensitive in `VSMask`; wrap safe labels in `VSUnmask`.
+  An organization admin can set the lowest level its projects may use (Settings, Security).
+  To keep an app stricter whatever the dashboard says, set a floor in code:
+
+  ```dart
+  replay: const ReplayConfig(minMasking: ReplayMasking.strict)
+  ```
+
+  `maskAllText` (0.6 and older) still works: `true` keeps Strict, `false` means Relaxed.
 - Small frames only when something changes: about 1 per second for a few seconds after a
   touch or screen change, at most 1 per 10 s while untouched, and nothing after 2 minutes
   without a touch. At most 600 frames per session. WebP on Android.

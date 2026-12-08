@@ -11,16 +11,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'client.dart';
+import 'masking.dart';
 
 /// Session replay masking and capture timing. Whether replay runs, and for
 /// what share of sessions, is set on the dashboard (Project settings, Session
 /// replay); the rates here are used only with `remoteSettings: false`.
 ///
 /// Privacy first: masking happens on the device, before anything is sent.
-/// By default every piece of text, every text field and every custom-painted
-/// area (charts can draw amounts) is covered with a grey box. Icons stay
-/// visible. Wrap anything else sensitive in [VSMask]; wrap content that is
-/// safe to show in [VSUnmask].
+/// How much is covered is the [ReplayMasking] level set on the dashboard
+/// (Strict until the project's settings are loaded): Strict covers every piece
+/// of text and every custom-painted area (charts can draw amounts); Balanced
+/// shows text without digits; Relaxed shows text and charts. Text fields are
+/// covered at every level and icons stay visible. Wrap anything else sensitive
+/// in [VSMask]; wrap content that is safe to show in [VSUnmask].
 class ReplayConfig {
   /// Share of sessions recorded in full, 0..1. With remote settings (the
   /// default) both rates come from the project's settings on the dashboard.
@@ -36,9 +39,20 @@ class ReplayConfig {
   /// How much of the moments before a struggle is kept on the device.
   final Duration bufferDuration;
 
-  /// Cover all text (recommended for payment apps). When false, only text
-  /// fields and [VSMask] areas are covered.
-  final bool maskAllText;
+  /// Masking level used when the project's settings are not used
+  /// (`remoteSettings: false`) or have not loaded yet.
+  final ReplayMasking masking;
+
+  /// The lowest level this app accepts, whatever the dashboard says. Set it to
+  /// [ReplayMasking.strict] to keep all text hidden in this app's replays even
+  /// if someone lowers the level on the dashboard.
+  final ReplayMasking minMasking;
+
+  /// Old switch, kept for existing apps: true acts as
+  /// `minMasking: ReplayMasking.strict`, false as
+  /// `masking: ReplayMasking.relaxed`.
+  @Deprecated('Use masking (or the dashboard setting) and minMasking.')
+  final bool? maskAllText;
 
   /// Also cover images (photos, QR codes).
   final bool maskImages;
@@ -72,7 +86,10 @@ class ReplayConfig {
     this.sampleRate = 0.1,
     this.onStruggleSampleRate = 1.0,
     this.bufferDuration = const Duration(seconds: 60),
-    this.maskAllText = true,
+    this.masking = ReplayMasking.strict,
+    this.minMasking = ReplayMasking.relaxed,
+    @Deprecated('Use masking (or the dashboard setting) and minMasking.')
+    this.maskAllText,
     this.maskImages = false,
     this.minInterval = const Duration(seconds: 1),
     this.activeWindow = const Duration(seconds: 3),
@@ -83,6 +100,17 @@ class ReplayConfig {
     this.quality = 50,
   });
 
+  /// The level to record with when the dashboard asks for [requested]
+  /// (null: use [masking]). Never below [minMasking].
+  ReplayMasking effectiveMasking([ReplayMasking? requested]) {
+    // ignore: deprecated_member_use_from_same_package
+    final legacy = maskAllText;
+    var level =
+        requested ?? (legacy == false ? ReplayMasking.relaxed : masking);
+    level = level.atLeast(minMasking);
+    return legacy == true ? level.atLeast(ReplayMasking.strict) : level;
+  }
+
   /// This config with other sampling rates (from the project's settings).
   ReplayConfig withRates(
           {required double sampleRate, required double onStruggleSampleRate}) =>
@@ -90,6 +118,9 @@ class ReplayConfig {
         sampleRate: sampleRate,
         onStruggleSampleRate: onStruggleSampleRate,
         bufferDuration: bufferDuration,
+        masking: masking,
+        minMasking: minMasking,
+        // ignore: deprecated_member_use_from_same_package
         maskAllText: maskAllText,
         maskImages: maskImages,
         minInterval: minInterval,
@@ -111,9 +142,9 @@ class VSMask extends SingleChildRenderObjectWidget {
       RenderVSMask(mask: true);
 }
 
-/// Shows [child] in session replay even when [ReplayConfig.maskAllText] is on.
-/// Use only for content with no personal or financial data (e.g. static labels).
-/// A [VSMask] inside still masks.
+/// Shows the text and charts in [child] in session replay at every masking
+/// level. Use only for content with no personal or financial data (e.g. static
+/// labels). Text fields and a [VSMask] inside are still covered.
 class VSUnmask extends SingleChildRenderObjectWidget {
   const VSUnmask({super.key, required Widget super.child});
 
@@ -134,12 +165,15 @@ class ReplayMasker {
 
   /// Rects in [root]'s coordinates (logical pixels).
   static List<Rect> collect(RenderObject root,
-      {bool maskAllText = true, bool maskImages = false}) {
+      {ReplayMasking masking = ReplayMasking.strict,
+      @Deprecated('Use masking.') bool? maskAllText,
+      bool maskImages = false}) {
     final rects = <Rect>[];
     if (root is! RenderBox || !root.hasSize) return rects;
     final bounds = Offset.zero & root.size;
+    if (maskAllText == false) masking = ReplayMasking.relaxed;
 
-    void visit(RenderObject node, Rect clip, bool textMasked) {
+    void visit(RenderObject node, Rect clip, ReplayMasking level) {
       if (!_isVisible(node)) return;
 
       if (node is RenderBox && node.hasSize) {
@@ -157,16 +191,16 @@ class ReplayMasker {
               _add(rects, rect, clip);
               return; // everything inside is covered
             }
-            textMasked =
-                false; // VSUnmask: show text below, unless VSMask again
+            // VSUnmask: show text and charts below, unless VSMask again.
+            level = ReplayMasking.relaxed;
           } else if (node is RenderEditable) {
             _add(rects, rect, clip); // text fields: always
             return;
           } else if (node is RenderParagraph) {
-            if (textMasked && !_isIcon(node)) _add(rects, rect, clip);
+            if (_masksText(node, level)) _add(rects, rect, clip);
             return;
           } else if (node is RenderCustomPaint &&
-              textMasked &&
+              level != ReplayMasking.relaxed &&
               (node.painter != null || node.foregroundPainter != null)) {
             _add(rects, rect, clip);
             return;
@@ -187,16 +221,31 @@ class ReplayMasker {
         var i = 0;
         final index = node.index;
         node.visitChildren((child) {
-          if (i++ == index) visit(child, clip, textMasked);
+          if (i++ == index) visit(child, clip, level);
         });
         return;
       }
 
-      node.visitChildren((child) => visit(child, clip, textMasked));
+      node.visitChildren((child) => visit(child, clip, level));
     }
 
-    visit(root, bounds, maskAllText);
+    visit(root, bounds, masking);
     return rects;
+  }
+
+  /// Any decimal digit in any script: Latin, Thai, Arabic-Indic, full-width…
+  static final RegExp _digit = RegExp(r'\p{Nd}', unicode: true);
+
+  static bool _masksText(RenderParagraph node, ReplayMasking level) {
+    switch (level) {
+      case ReplayMasking.relaxed:
+        return false;
+      case ReplayMasking.strict:
+        return !_isIcon(node);
+      case ReplayMasking.balanced:
+        final text = node.text.toPlainText(includeSemanticsLabels: false);
+        return _digit.hasMatch(text);
+    }
   }
 
   static void _add(List<Rect> rects, Rect rect, Rect clip) {
@@ -257,6 +306,7 @@ class ReplayRecorder {
   int? _lastHash;
   String? _sampledSessionId;
   ReplayMode _mode = ReplayMode.off;
+  ReplayMasking? _requestedMasking;
   final List<Map<String, dynamic>> _buffer = [];
   int _framesThisSession = 0;
   bool _frameCallbackAdded = false;
@@ -272,6 +322,14 @@ class ReplayRecorder {
   })  : _encoder = encoder ?? ReplayEncoder(quality: config.quality),
         _random = random ?? Random(),
         _now = clock ?? DateTime.now;
+
+  /// The masking level frames are captured with now.
+  ReplayMasking get masking => config.effectiveMasking(_requestedMasking);
+
+  /// The dashboard's masking level, applied from the next frame: a stricter
+  /// level must not wait for the next session. [ReplayConfig.minMasking]
+  /// still applies.
+  set requestedMasking(ReplayMasking? level) => _requestedMasking = level;
 
   /// Frames sent (or queued to send) for the current session. For tests and diagnostics.
   int get framesThisSession => _framesThisSession;
@@ -427,8 +485,9 @@ class ReplayRecorder {
     try {
       final size = boundary.size;
       if (size.width <= 0 || size.height <= 0) return;
+      final masking = this.masking;
       final masks = ReplayMasker.collect(boundary,
-          maskAllText: config.maskAllText, maskImages: config.maskImages);
+          masking: masking, maskImages: config.maskImages);
       final ratio = min(1.0, config.maxWidth / size.width);
 
       final raw = await boundary.toImage(pixelRatio: ratio);
@@ -457,6 +516,7 @@ class ReplayRecorder {
         'width': size.width.round(),
         'height': size.height.round(),
         'image': base64Encode(image),
+        'masking': masking.name,
       };
       if (_mode == ReplayMode.buffer) {
         _buffer.add({...frame, '_at': at});

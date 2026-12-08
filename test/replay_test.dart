@@ -31,18 +31,27 @@ class _ReplayServer implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+class _ChartPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) =>
+      canvas.drawRect(Offset.zero & size, Paint()..color = Colors.blue);
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 const _pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
 void main() {
   group('ReplayMasker', () {
     Future<List<Rect>> masksFor(WidgetTester tester, Widget body,
-        {bool maskAllText = true}) async {
+        {ReplayMasking masking = ReplayMasking.strict}) async {
       final key = GlobalKey();
       await tester.pumpWidget(MaterialApp(
         home: RepaintBoundary(key: key, child: Scaffold(body: body)),
       ));
       return ReplayMasker.collect(key.currentContext!.findRenderObject()!,
-          maskAllText: maskAllText);
+          masking: masking);
     }
 
     Rect rectOf(WidgetTester tester, Finder f) => tester.getRect(f);
@@ -71,18 +80,82 @@ void main() {
       expect(covers(masks, rectOf(tester, find.text('Payout'))), isFalse);
     });
 
-    testWidgets('text fields stay masked even when text masking is off',
-        (tester) async {
+    testWidgets('text fields stay masked even at Relaxed', (tester) async {
       final masks = await masksFor(
         tester,
         const Column(children: [
           Text('Label'),
           SizedBox(width: 200, child: TextField()),
         ]),
-        maskAllText: false,
+        masking: ReplayMasking.relaxed,
       );
       expect(covers(masks, rectOf(tester, find.text('Label'))), isFalse);
       expect(covers(masks, rectOf(tester, find.byType(TextField))), isTrue);
+    });
+
+    Widget levelsScreen() => Column(children: [
+          const Text('Payout'),
+          const Text('Balance 8,900,268.66'),
+          const Text('บัญชี ๑๒๓๔'), // Thai digits
+          const Text('Somchai'),
+          const SizedBox(width: 200, child: TextField()),
+          VSMask(child: Container(width: 50, height: 50, color: Colors.red)),
+          CustomPaint(size: const Size(80, 40), painter: _ChartPainter()),
+        ]);
+
+    testWidgets('Balanced hides text with digits, charts and fields',
+        (tester) async {
+      final masks = await masksFor(tester, levelsScreen(),
+          masking: ReplayMasking.balanced);
+      expect(covers(masks, rectOf(tester, find.text('Payout'))), isFalse);
+      expect(covers(masks, rectOf(tester, find.text('Somchai'))), isFalse);
+      expect(covers(masks, rectOf(tester, find.text('Balance 8,900,268.66'))),
+          isTrue);
+      expect(covers(masks, rectOf(tester, find.text('บัญชี ๑๒๓๔'))), isTrue);
+      expect(covers(masks, rectOf(tester, find.byType(TextField))), isTrue);
+      expect(covers(masks, rectOf(tester, find.byType(VSMask))), isTrue);
+      expect(
+          covers(
+              masks,
+              rectOf(
+                  tester,
+                  find.byWidgetPredicate(
+                      (w) => w is CustomPaint && w.painter is _ChartPainter))),
+          isTrue);
+    });
+
+    testWidgets('Relaxed shows text and charts; fields and VSMask stay hidden',
+        (tester) async {
+      final masks = await masksFor(tester, levelsScreen(),
+          masking: ReplayMasking.relaxed);
+      expect(covers(masks, rectOf(tester, find.text('Balance 8,900,268.66'))),
+          isFalse);
+      expect(
+          covers(
+              masks,
+              rectOf(
+                  tester,
+                  find.byWidgetPredicate(
+                      (w) => w is CustomPaint && w.painter is _ChartPainter))),
+          isFalse);
+      expect(covers(masks, rectOf(tester, find.byType(TextField))), isTrue);
+      expect(covers(masks, rectOf(tester, find.byType(VSMask))), isTrue);
+    });
+
+    testWidgets('Strict hides every text and chart', (tester) async {
+      final masks = await masksFor(tester, levelsScreen());
+      for (final text in ['Payout', 'Somchai', 'Balance 8,900,268.66']) {
+        expect(covers(masks, rectOf(tester, find.text(text))), isTrue,
+            reason: text);
+      }
+      expect(
+          covers(
+              masks,
+              rectOf(
+                  tester,
+                  find.byWidgetPredicate(
+                      (w) => w is CustomPaint && w.painter is _ChartPainter))),
+          isTrue);
     });
 
     testWidgets('hidden content (offstage, other tabs) adds no masks',
@@ -96,6 +169,50 @@ void main() {
       );
       // Only "tab one" is painted.
       expect(masks, hasLength(1));
+    });
+  });
+
+  group('masking level', () {
+    test('the app floor and the old maskAllText switch win', () {
+      const plain = ReplayConfig();
+      expect(plain.effectiveMasking(), ReplayMasking.strict);
+      expect(
+          plain.effectiveMasking(ReplayMasking.relaxed), ReplayMasking.relaxed);
+
+      const floor = ReplayConfig(minMasking: ReplayMasking.balanced);
+      expect(floor.effectiveMasking(ReplayMasking.relaxed),
+          ReplayMasking.balanced);
+      expect(
+          floor.effectiveMasking(ReplayMasking.strict), ReplayMasking.strict);
+
+      // ignore: deprecated_member_use
+      const legacyOn = ReplayConfig(maskAllText: true);
+      expect(legacyOn.effectiveMasking(ReplayMasking.relaxed),
+          ReplayMasking.strict);
+      // ignore: deprecated_member_use
+      const legacyOff = ReplayConfig(maskAllText: false);
+      expect(legacyOff.effectiveMasking(), ReplayMasking.relaxed);
+      expect(
+          legacyOff
+              .withRates(sampleRate: 1, onStruggleSampleRate: 0)
+              .effectiveMasking(),
+          ReplayMasking.relaxed);
+    });
+
+    test('settings without a level, or an unknown one, mean Strict', () {
+      expect(
+          ReplaySettings.fromJson(
+                  {'enabled': true, 'sampleRate': 1, 'onStruggleSampleRate': 0})
+              .masking,
+          ReplayMasking.strict);
+      expect(
+          ReplaySettings.fromJson({'enabled': true, 'masking': 'off'}).masking,
+          ReplayMasking.strict);
+      final balanced =
+          ReplaySettings.fromJson({'enabled': true, 'masking': 'balanced'});
+      expect(balanced.masking, ReplayMasking.balanced);
+      expect(ReplaySettings.fromJson(balanced.toJson()).masking,
+          ReplayMasking.balanced);
     });
   });
 
@@ -143,6 +260,7 @@ void main() {
     expect(png.take(8).toList(), _pngSignature);
     expect(frame['width'], 800);
     expect(frame['sessionId'], VectorSignal.client!.sessionId);
+    expect(frame['masking'], 'strict');
 
     recorder.stop();
     uploader.dispose();

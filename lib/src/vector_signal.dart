@@ -230,9 +230,9 @@ class VectorSignal {
   }
 
   /// Loads the project's settings now and applies them: replay turned off on
-  /// the dashboard stops at once; turned on, it starts. New rates for a
-  /// running recorder apply from the next app start, so a session never
-  /// changes how it is recorded halfway.
+  /// the dashboard stops at once; turned on, it starts. A new masking level
+  /// applies from the next frame. New rates for a running recorder apply from
+  /// the next app start, so a session is never re-sampled halfway.
   static Future<void> refreshSettings() async {
     final source = _settingsSource;
     final store = _storage;
@@ -270,6 +270,7 @@ class VectorSignal {
         onStruggleSampleRate: replay.onStruggleSampleRate,
       ));
     }
+    _replay?.requestedMasking = replay.masking;
   }
 
   static void _startReplay(ReplayConfig config) {
